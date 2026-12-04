@@ -5,7 +5,7 @@
 // upscaler where that runs, the motion vectors and the SDK's prepare step (vk_fg_prepare), before the HUD's first draw
 // the picture without the HUD (vk_fg_hudless), at the end of the submission that copied the picture into the window
 // texture the optical flow and the interpolation (vk_fg_generate). All of it goes into the replay's command buffers,
-// a chunked replay's included (vk_dlaa.c, "frame generation"), one call at a time. On an HDR10 swapchain
+// a chunked replay's included (vk_dlaa.c, "frame generation"), one call at a time. On an HDR swapchain
 // the float picture the window texture is copied from stands in for the window texture (vk_fg.cpp's header).
 #pragma once
 
@@ -29,8 +29,8 @@ int vk_fg_active(void);
 // vk_device.c destroy_all, before the device goes away; harmless when nothing was made.
 void vk_fg_release(void);
 
-// vk_dlaa.c vk_dlaa_frame, once per present: 1 when frame generation follows the scene in the next frame. 0 with HDR
-// output (logged once) or while the game shows a menu without its world (vk_fg_menu).
+// vk_dlaa.c vk_dlaa_frame, once per present: 1 when frame generation follows the scene in the next frame. 0 while
+// the game shows a menu without its world (vk_fg_menu).
 int vk_fg_wanted(void);
 // vk_dlaa.c, the game's thread at each present: 1 while the map or a loading or event fade is open (sampled there,
 // read by vk_fg_wanted).
@@ -60,7 +60,7 @@ int vk_fg_camera(const float *rows, int minus_w, const float dr[2], VkFgScene *s
 int vk_fg_prepare(VkCommandBuffer cb, const VkFgScene *s);
 // The picture before the HUD: src (level, layer) copied, sRGB-encoded as the game's last draw encodes it into the
 // window texture, into an RGBA8 image of the SDK's. No pass open, earlier writes visible (vk_exec_barrier).
-// hdr (the swapchain is HDR10, src a float picture): src's values as they are, and vk_fg_generate then takes src itself,
+// hdr (the swapchain is HDR, src a float picture): src's values as they are, and vk_fg_generate then takes src itself,
 // with the HUD drawn into it, in place of the window texture.
 int vk_fg_hudless(VkCommandBuffer cb, VkImage src, VkFormat fmt, uint32_t level, uint32_t layer, uint32_t w, uint32_t h,
                   int hdr);
