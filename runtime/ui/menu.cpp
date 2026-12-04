@@ -47,11 +47,16 @@ extern "C" {
 #include "sysinfo.h"
 #include "ui/menu.h"
 #include "ui_text.h"
+#include "vk_dlssg.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int vk_hdr_active(void);
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
 int vk_exec_replay_workers(void);
+int vk_hdr_active(void);
+int vk_hdr_is_pq(void);
+void vk_hdr_get_levels(float out[3]);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
 uint64_t gfx_presents_shown(void);   // gfx_present.c
@@ -811,12 +816,12 @@ static void rows_color(void) {
                 cfg_save();
             }
     }
-    bool moved = opt_slider("TOTK_COLOR_BRIGHTNESS", UI_MENU_COLOR_BRIGHTNESS, -30, 30, UI_MENU_COLOR_BRIGHTNESS_DESC, 1,
+    bool moved = opt_slider_track("TOTK_COLOR_BRIGHTNESS", UI_MENU_COLOR_BRIGHTNESS, -30, 30, UI_MENU_COLOR_BRIGHTNESS_DESC, 1,
                             "%+.0f %%");
-    moved |= opt_slider("TOTK_COLOR_CONTRAST", UI_MENU_COLOR_CONTRAST, 70, 150, UI_MENU_COLOR_CONTRAST_DESC, 5, "%.0f %%");
-    moved |= opt_slider("TOTK_COLOR_SATURATION", UI_MENU_COLOR_SATURATION, 50, 200, UI_MENU_COLOR_SATURATION_DESC, 5,
+    moved |= opt_slider_track("TOTK_COLOR_CONTRAST", UI_MENU_COLOR_CONTRAST, 70, 150, UI_MENU_COLOR_CONTRAST_DESC, 5, "%.0f %%");
+    moved |= opt_slider_track("TOTK_COLOR_SATURATION", UI_MENU_COLOR_SATURATION, 50, 200, UI_MENU_COLOR_SATURATION_DESC, 5,
                         "%.0f %%");
-    moved |= opt_slider("TOTK_COLOR_GAMMA", UI_MENU_COLOR_GAMMA, 0.8f, 1.2f, UI_MENU_COLOR_GAMMA_DESC, 0.02f, "%.2f");
+    moved |= opt_slider_track("TOTK_COLOR_GAMMA", UI_MENU_COLOR_GAMMA, 0.8f, 1.2f, UI_MENU_COLOR_GAMMA_DESC, 0.02f, "%.2f");
     if (moved && strcmp(cfg_value("TOTK_COLOR_PRESET"), "custom")) {
         cfg_set("TOTK_COLOR_PRESET", "custom");
         cfg_save();
@@ -876,13 +881,50 @@ static void tab_screen(float scale) {
     static const UiTextId reflex[] = {UI_MENU_REFLEX_OFF, UI_MENU_REFLEX_AUTO, UI_MENU_REFLEX_ON, UI_MENU_REFLEX_BOOST};
     opt_choice("TOTK_REFLEX", UI_MENU_REFLEX, reflex, 4, UI_MENU_REFLEX_DESC);
     opt_toggle("TOTK_FXAA", UI_MENU_FXAA, UI_MENU_FXAA_DESC);
-    rows_color();
+    const bool hdr_active = vk_hdr_active() != 0;
+    if (!hdr_active) rows_color();
     opt_group(UI_MENU_HDR_GROUP);
     opt_toggle("TOTK_HDR", UI_MENU_HDR, UI_MENU_HDR_DESC);
-    opt_slider("TOTK_HDR_PEAK_NITS", UI_MENU_HDR_PEAK, 400, 10000, UI_MENU_HDR_PEAK_DESC, 50, "%.0f");
-    opt_slider("TOTK_HDR_GAME_NITS", UI_MENU_HDR_GAME, 80, 500, UI_MENU_HDR_GAME_DESC, 5, "%.0f");
-    opt_slider("TOTK_HDR_UI_NITS", UI_MENU_HDR_UI, 80, 500, UI_MENU_HDR_UI_DESC, 5, "%.0f");
-    opt_slider("TOTK_HDR_HUE", UI_MENU_HDR_HUE, 0, 100, UI_MENU_HDR_HUE_DESC, 5, "%.0f %%");
+    if (hdr_active) {
+        const char *const formats[] = {"auto", "hdr10", "scrgb"};
+        const char *const names[] = {menu_text(UI_MENU_AUTO), "HDR10", "scRGB"};
+        opt_choice_list("TOTK_HDR_FORMAT", UI_MENU_HDR_FORMAT, formats, names, 3, UI_MENU_HDR_FORMAT_DESC);
+        float levels[3];
+        vk_hdr_get_levels(levels);
+        opt_auto_nits("TOTK_HDR_PEAK_NITS", UI_MENU_HDR_PEAK, 100, 10000, UI_MENU_HDR_PEAK_DESC, 50, levels[0]);
+        opt_auto_nits("TOTK_HDR_GAME_NITS", UI_MENU_HDR_GAME, 80, 500, UI_MENU_HDR_GAME_DESC, 5, levels[1]);
+        opt_auto_nits("TOTK_HDR_UI_NITS", UI_MENU_HDR_UI, 80, 500, UI_MENU_HDR_UI_DESC, 5, levels[2]);
+        static const UiTextId patterns[] = {UI_MENU_OFF, UI_MENU_HDR_PATTERN_BLACK, UI_MENU_HDR_PEAK};
+        opt_choice("TOTK_HDR_PATTERN", UI_MENU_HDR_PATTERN, patterns, 3, UI_MENU_HDR_PATTERN_DESC);
+        opt_slider_track("TOTK_HDR_HUE", UI_MENU_HDR_HUE, 0, 100, UI_MENU_HDR_HUE_DESC, 5, "%.0f %%");
+        opt_slider_track("TOTK_HDR_HIGHLIGHT_BOOST", UI_MENU_HDR_BOOST, 0, 200, UI_MENU_HDR_BOOST_DESC, 5, "%.0f %%");
+        opt_slider_track("TOTK_HDR_COLOR_EXPANSION", UI_MENU_HDR_EXPANSION, 0, 100, UI_MENU_HDR_EXPANSION_DESC, 5, "%.0f %%");
+        opt_toggle("TOTK_HDR_SCENE_FP16", UI_MENU_HDR_SCENE_FP16, UI_MENU_HDR_SCENE_FP16_DESC);
+        if (vk_hdr_is_pq()) {
+            opt_toggle("TOTK_HDR_DITHER", UI_MENU_HDR_DITHER, UI_MENU_HDR_DITHER_DESC);
+            if (cfg_bool("TOTK_HDR_DITHER"))
+                opt_slider_track("TOTK_HDR_DITHER_STRENGTH", UI_MENU_HDR_DITHER_STRENGTH, 0, 100, UI_MENU_HDR_DITHER_DESC,
+                                 5, "%.0f %%");
+        }
+        opt_group(UI_MENU_HDR_GRADE_GROUP);
+        opt_slider("TOTK_HDR_GRADE_EXPOSURE", UI_MENU_HDR_GRADE_EXPOSURE, -2, 2,
+                   UI_MENU_HDR_GRADE_EXPOSURE_DESC, 0.1f, "%+.1f EV");
+        opt_slider("TOTK_HDR_GRADE_CONTRAST", UI_MENU_HDR_GRADE_CONTRAST, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_CONTRAST_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_SHADOWS", UI_MENU_HDR_GRADE_SHADOWS, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_SHADOWS_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_HIGHLIGHTS", UI_MENU_HDR_GRADE_HIGHLIGHTS, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_HIGHLIGHTS_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_SATURATION", UI_MENU_HDR_GRADE_SATURATION, 0, 2,
+                   UI_MENU_HDR_GRADE_SATURATION_DESC, 0.05f, "%.2f");
+        opt_group(UI_MENU_HDR_POST_GROUP);
+        opt_slider("TOTK_HDR_BLOOM", UI_MENU_HDR_BLOOM, 0, 4,
+                   UI_MENU_HDR_BLOOM_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_SHARPEN", UI_MENU_HDR_SHARPEN, 0, 1,
+                   UI_MENU_HDR_SHARPEN_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_VIGNETTE", UI_MENU_HDR_VIGNETTE, 0, 1,
+                   UI_MENU_HDR_VIGNETTE_DESC, 0.05f, "%.2f");
+    }
     opt_end();
 }
 
@@ -902,8 +944,18 @@ static void row_play_time(void) {
 static void tab_game(float scale) {
     opt_begin("##game", scale);
     row_fps_limit();
-    static const UiTextId frame_gen[] = {UI_MENU_FRAME_GEN_OFF, UI_MENU_FRAME_GEN_FSR3};
-    opt_choice("TOTK_FRAME_GEN", UI_MENU_FRAME_GEN, frame_gen, 2, UI_MENU_FRAME_GEN_DESC);
+    static const UiTextId frame_gen[] = {UI_MENU_FRAME_GEN_OFF, UI_MENU_FRAME_GEN_FSR3, UI_MENU_FRAME_GEN_DLSSG};
+    opt_choice("TOTK_FRAME_GEN", UI_MENU_FRAME_GEN, frame_gen, 3, UI_MENU_FRAME_GEN_DESC);
+#ifdef _WIN32
+    if (!strcmp(cfg_value("TOTK_FRAME_GEN"), "dlssg")) {
+        static const char *const values[] = {"2", "3", "4", "5", "6"};
+        static const char *const names[] = {"2x", "3x", "4x", "5x", "6x"};
+        constexpr unsigned count = sizeof values / sizeof values[0];
+        unsigned max = vk_dlssg_max_multiplier();
+        unsigned n = max >= 2 && max - 1 < count ? max - 1 : count;
+        opt_choice_list("TOTK_DLSSG_FRAMES", UI_MENU_DLSSG_MULTIPLIER, values, names, n, UI_MENU_DLSSG_MULTIPLIER_DESC);
+    }
+#endif
     opt_toggle("TOTK_FRAME_QUEUE", UI_MENU_FRAME_QUEUE, UI_MENU_FRAME_QUEUE_DESC);
     row_game_lang();
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
@@ -1174,6 +1226,7 @@ static void tab_controls(float scale) {
             input_motion_calibrate();
     }
     opt_toggle("TOTK_GYRO_AUTO_BIAS", UI_MENU_GYRO_AUTO_BIAS, UI_MENU_GYRO_AUTO_BIAS_DESC);
+    if (input_deck_gyro_available()) opt_toggle("TOTK_DECK_GYRO", UI_MENU_DECK_GYRO, UI_MENU_DECK_GYRO_DESC);
     opt_slider("TOTK_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
     opt_slider("TOTK_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("TOTK_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);

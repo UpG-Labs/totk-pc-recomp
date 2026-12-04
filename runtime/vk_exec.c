@@ -90,13 +90,13 @@ void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
                                   fw[i].h, fw[i].fmt, fw[i].n);
     }
     rt_log("frame %llu: submits %llu passes %llu draws %llu/%llu clears %llu copies %llu dispatches %llu; present %p "
-           "%ux%u/%#x written %d; pass ends: targets %llu barrier %llu (%llu merged, %llu undone, unwritten reads %llu colour %llu depth) bits %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu; feedback draws %llu barriers %llu restarts %llu layouts %llu; targets%s",
+           "%ux%u/%#x written %d; pass ends: targets %llu barrier %llu (%llu merged, %llu undone, unwritten reads %llu colour %llu depth) bits %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu; feedback draws %llu barriers %llu restarts %llu layouts %llu splits %llu; targets%s",
            (unsigned long long)frame, (unsigned long long)f->submits,
            (unsigned long long)f->passes, (unsigned long long)f->draws, (unsigned long long)f->draws_seen,
            (unsigned long long)f->clears, (unsigned long long)f->copies, (unsigned long long)f->dispatches,
            p ? (const void *)p->mem : NULL, p ? p->d.width : 0, p ? p->d.height : 0, p ? (uint32_t)p->d.format : 0,
            hit, (unsigned long long)f->pass_end_rt, (unsigned long long)f->pass_end_barrier, (unsigned long long)f->barrier_merged, (unsigned long long)f->barrier_undone, (unsigned long long)f->undone_color, (unsigned long long)f->undone_depth, (unsigned long long)f->barrier_bit[0], (unsigned long long)f->barrier_bit[1], (unsigned long long)f->barrier_bit[2], (unsigned long long)f->barrier_bit[3], (unsigned long long)f->barrier_bit[4], (unsigned long long)f->barrier_bit[5], (unsigned long long)f->barrier_bit[6], (unsigned long long)f->barrier_bit[7], (unsigned long long)f->fb_draws, (unsigned long long)f->fb_barriers, (unsigned long long)f->fb_restarts,
-           (unsigned long long)f->fb_layouts, list);
+           (unsigned long long)f->fb_layouts, (unsigned long long)f->fb_splits, list);
     memset(f, 0, sizeof *f);
     nfw = 0;
 }
@@ -372,6 +372,8 @@ static void resolve_target(const tex_t *t, const view_t *v, int has_v, int depth
                       layers);
             layers = 1;
         }
+    } else if (img->hdr_fp16) {
+        nvn_fmt = NVN_FORMAT_RGBA16F;
     } else if (!depth_slot && has_v && v->set_format && v->format != t->d.format) {
         if (view_format(t, v, 0, &fmt)) nvn_fmt = v->format;
         else warn_once(W_VIEW_FORMAT, "render target view format %#x of a format %#x texture: texture format used",
@@ -779,6 +781,9 @@ void vk_exec_pass_begin(VkExec *ex) {
     VkRenderingAttachmentInfo ca[8], da = {0}, sa = {0};
     uint32_t dummies = 0;   // null_attach: empty slots below this get a dummy (the pipelines' colorAttachmentCount)
     VkImageView dummy = VK_NULL_HANDLE;
+    VkImageView hud_alpha = vk_dlaa_hud_alpha(ex);
+    if (hud_alpha != ex->hud_alpha) ex->pipe_gen++;
+    ex->hud_alpha = hud_alpha;
     if (vk_caps.null_attach)
         for (uint32_t i = 0; i < ex->pass_ncolor; i++)
             if (ex->color[i].image) dummies = i + 1;
@@ -808,6 +813,11 @@ void vk_exec_pass_begin(VkExec *ex) {
         if (d->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) da = a;
         if (d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) sa = a;
     }
+    if (hud_alpha) {
+        ca[1] = (VkRenderingAttachmentInfo){.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                           .imageView = hud_alpha, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                           .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    }
     // The start mark goes between the barrier and vkCmdBeginRendering, its end right after vkCmdEndRendering
     // (vk_exec_pass_end): outside the pass, and without breaking it.
     VkPassMark *m = ex->mark = vk_pass_mark_begin(ex->cb, VK_MARK_PASS, ex->fence);
@@ -823,7 +833,7 @@ void vk_exec_pass_begin(VkExec *ex) {
         ex->mark_draws0 = ex->fr.draws;
     }
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {ex->pass_w, ex->pass_h}},
-                          .layerCount = ex->pass_layers, .colorAttachmentCount = ex->pass_ncolor,
+                          .layerCount = ex->pass_layers, .colorAttachmentCount = ex->pass_ncolor + (hud_alpha != VK_NULL_HANDLE),
                           .pColorAttachments = ca,
                           .pDepthAttachment = ex->pass_depth ? &da : NULL,
                           .pStencilAttachment = ex->pass_stencil ? &sa : NULL};

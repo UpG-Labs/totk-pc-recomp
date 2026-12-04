@@ -309,7 +309,7 @@ Bridges that output a ViGEm DualShock 4 (ProCon2Windows, connectyourpro as teste
 A game Steam starts sees Steam's virtual gamepad in place of the controllers Steam Input reads (Steam lists them in
 `SDL_GAMECONTROLLER_IGNORE_DEVICES`), and that virtual pad has no gyro or accelerometer. With `motion = 1` the game
 clears that list before SDL starts (`runtime/input.c`, `steam_reveal`): buttons and sticks still come from the virtual
-pad, so Steam's remapping applies and nothing is read twice, and when the virtual pad has no sensors the motion thread
+pad, so Steam's remapping applies and nothing is read twice, and when the virtual pad has no sensors the gamepad thread
 opens the real controller behind it for its gyro and accelerometer only (`motion_source`). The log then shows
 `input: motion from "<name>" (<vendor>:<product>), the controller behind Steam Input's virtual gamepad`. This covers the
 Steam Controller and the Steam Deck's built-in controls, which Steam Input cannot be turned off for, and other
@@ -321,8 +321,18 @@ Steam switches the controller's gyro off while the game's layout binds nothing t
 gyro at zero, and the game's request for it (SDL renews it every 3 s) does not win. The layout needs a gyro binding,
 for example Gyro Behavior "As Mouse"; its activation only decides when Steam itself moves the mouse, the game gets the
 gyro all the time. Pick an activation the game does not need (a back button), or Steam's mouse turns the camera on top
-of the game's own motion. Under Steam the Steam Controller's gyro arrives already corrected, so it keeps a bias of its
+of the game's own motion. On the Steam Deck, `deck_gyro = 1` (Linux, off by default, experimental) is meant to make the
+binding unnecessary; see below. Under Steam the Steam Controller's gyro arrives already corrected, so it keeps a bias of its
 own (`gyro_bias_pad` ends in "(under Steam)").
+
+With `deck_gyro = 1` the motion thread reads the Deck's controller from its hidraw node (`runtime/deck_imu.c`) and asks
+it for motion data when it opens the node. It asks again after 200 ms without a sample, at most twice a second. This
+applies only while the buttons come from Steam's virtual gamepad with the Deck's controller behind it; the row on the
+Controls tab shows only then. SDL's sensors are used until the first sample arrives, and again when none has arrived
+for 3 seconds. The log then shows `input: motion from the Steam Deck's own controller (deck_gyro)` or
+`input: motion from SDL again`, and how long a pause in the samples lasted. The readings have a bias of their own
+(`gyro_bias_pad = Steam Deck (hidraw)`), so calibrate the gyro after turning it on. As only one controller's bias is
+kept, this replaces the bias saved before.
 
 On Linux the gamepad keeps playing while the game window has no focus (#971), except in a game Steam started: the
 Steam overlay and Steam's menus (the Quick Access menu and the Steam menu in SteamOS's Game Mode) take the focus while
